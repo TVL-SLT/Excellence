@@ -13,6 +13,7 @@ import com.excellence.assistant.capture.ScreenshotController
 import com.excellence.assistant.overlay.BubbleService
 import com.excellence.assistant.safety.SafetyFilter
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import com.excellence.assistant.util.Util
 
 /**

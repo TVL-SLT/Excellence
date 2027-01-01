@@ -24,6 +24,7 @@ import com.excellence.assistant.memory.ExDatabase
 import com.excellence.assistant.memory.GalleryEntity
 import com.excellence.assistant.memory.GalleryRepository
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import com.excellence.assistant.util.Util
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,8 @@ import kotlinx.coroutines.withContext
  */
 class GalleryIndexService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + CrashLog.coroutineHandler())
     private val settings by lazy { SettingsStore(this) }
     private val handler = Handler(Looper.getMainLooper())
 

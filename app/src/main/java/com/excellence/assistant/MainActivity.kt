@@ -26,6 +26,7 @@ import com.excellence.assistant.settings.SettingsStore
 import com.excellence.assistant.ui.GalleryActivity
 import com.excellence.assistant.ui.MemoriesActivity
 import com.excellence.assistant.ui.TasksActivity
+import com.excellence.assistant.util.CrashLog
 import com.excellence.assistant.util.Util
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +41,8 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private val settings by lazy { SettingsStore(this) }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
 
     private lateinit var tvOverlayStatus: TextView
     private lateinit var tvA11yStatus: TextView
@@ -181,6 +183,7 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }
         findViewById<Button>(R.id.btnClearMemory).setOnClickListener { confirmClearMemory() }
+        findViewById<Button>(R.id.btnCrashLog).setOnClickListener { showCrashLog() }
     }
 
     // ---- permissions ----
@@ -277,6 +280,30 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Key saved.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCrashLog() {
+        val text = CrashLog.read(this)
+        val message = if (text.isBlank()) "No crashes recorded yet." else text
+        AlertDialog.Builder(this)
+            .setTitle("Crash log")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Share") { _, _ ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                startActivity(
+                    Intent.createChooser(intent, "Crash log")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            .setNegativeButton("Clear") { _, _ ->
+                CrashLog.clear(this)
+                Toast.makeText(this, "Crash log cleared.", Toast.LENGTH_SHORT).show()
+            }
             .show()
     }
 

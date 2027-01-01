@@ -4,6 +4,7 @@ import android.content.Context
 import com.excellence.assistant.memory.ExDatabase
 import com.excellence.assistant.memory.MemoryRepository
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +33,8 @@ class AiController(private val appContext: Context) {
 
     private val settings = SettingsStore(appContext)
     private val gemini = GeminiClient(settings)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
 
     fun ask(userText: String, screen: ScreenContext?, ui: AiUi) {
         if (!settings.hasApiKey) {

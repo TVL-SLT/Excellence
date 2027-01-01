@@ -394,6 +394,15 @@
                 android:text="Clear memory"
                 android:textColor="@color/warn"
                 android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnCrashLog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Crash log"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

@@ -5,11 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import com.excellence.assistant.util.CrashLog
 
 class ExApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         createChannels()
     }
 

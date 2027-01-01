@@ -22,10 +22,14 @@ object Util {
     }
 
     fun startForeground(service: Service, id: Int, notification: Notification) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            service.startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            service.startForeground(id, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                service.startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                service.startForeground(id, notification)
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
         }
     }
 

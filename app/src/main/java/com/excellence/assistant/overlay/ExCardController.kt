@@ -32,6 +32,7 @@ import com.excellence.assistant.capture.ScreenshotController
 import com.excellence.assistant.memory.ExDatabase
 import com.excellence.assistant.memory.MemoryRepository
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import com.excellence.assistant.util.Util
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,8 @@ class ExCardController(
 
     private val settings = SettingsStore(context)
     private val ai = AiController(context)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
 
     private var rootView: View? = null
     private var speechRecognizer: SpeechRecognizer? = null
@@ -314,6 +316,15 @@ class ExCardController(
             toast("Voice input is not available on this phone.")
             return
         }
+        try {
+            startVoiceInternal()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            toast("Voice input failed on this phone.")
+        }
+    }
+
+    private fun startVoiceInternal() {
         speechRecognizer?.destroy()
         val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
         speechRecognizer = recognizer

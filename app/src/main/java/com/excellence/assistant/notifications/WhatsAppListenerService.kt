@@ -15,6 +15,7 @@ import com.excellence.assistant.ai.AiController
 import com.excellence.assistant.overlay.BubbleService
 import com.excellence.assistant.safety.SafetyFilter
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,7 +28,8 @@ import kotlinx.coroutines.launch
  */
 class WhatsAppListenerService : NotificationListenerService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
     private var lastKey: String? = null
     private var lastAt = 0L
 
