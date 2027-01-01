@@ -24,11 +24,21 @@ import com.excellence.assistant.ExApp
 import com.excellence.assistant.MainActivity
 import com.excellence.assistant.R
 import com.excellence.assistant.settings.SettingsStore
+import com.excellence.assistant.util.CrashLog
 import com.excellence.assistant.util.Util
 
 /**
- * Owns the floating bubble, the EX card and the WhatsApp reply card.
- * The bubble never opens a card by itself — only a tap does.
+ * Owns the floating bubble and the small panel that expands from a tap.
+ *
+ * Bubble-crash fix (master update):
+ * - Tap NEVER starts MediaProjection/screenshot. It only expands the small
+ *   panel inside this same service (Ask EX / Look at Screen / Rewrite
+ *   Clipboard / Open Chat / Close). Capture needs its own explicit tap.
+ * - canDrawOverlays is checked before every addView; TYPE_APPLICATION_OVERLAY
+ *   is used; addView and the touch handler are wrapped in try/catch and
+ *   failures go to CrashLog instead of killing the app.
+ * - The foreground-service notification is kept the whole time.
+ * - Opening MainActivity (Open Chat) uses FLAG_ACTIVITY_NEW_TASK.
  */
 class BubbleService : Service() {
 
@@ -37,26 +47,34 @@ class BubbleService : Service() {
 
     private var bubbleView: TextView? = null
     private var pulseAnimator: ValueAnimator? = null
-    private var cardController: ExCardController? = null
+    private var panelController: BubblePanelController? = null
     private var whatsappController: WhatsAppReplyController? = null
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        Util.startForeground(this, NOTIF_ID, buildNotification())
-        showBubble()
+        try {
+            Util.startForeground(this, NOTIF_ID, buildNotification())
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+        safeBubble("showBubble") { showBubble() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
+        try {
+            when (intent?.action) {
+                ACTION_STOP -> {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                ACTION_OPEN_CARD -> showPanel(intent.getStringExtra(EXTRA_PREFILL))
+                ACTION_CLOSE_CARD -> closePanel()
+                ACTION_PULSE -> pulse(intent.getStringExtra(EXTRA_TEXT) ?: "EX has a suggestion.")
+                ACTION_WHATSAPP -> showWhatsAppCard(intent)
             }
-            ACTION_OPEN_CARD -> showCard(intent.getStringExtra(EXTRA_PREFILL))
-            ACTION_CLOSE_CARD -> closeCard()
-            ACTION_PULSE -> pulse(intent.getStringExtra(EXTRA_TEXT) ?: "EX has a suggestion.")
-            ACTION_WHATSAPP -> showWhatsAppCard(intent)
+        } catch (e: Exception) {
+            CrashLog.log(e)
         }
         return START_STICKY
     }
@@ -64,22 +82,43 @@ class BubbleService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        stopPulse()
-        removeBubble()
-        cardController?.dispose()
-        whatsappController?.dispose()
+        try {
+            stopPulse()
+            removeBubble()
+            panelController?.dispose()
+            whatsappController?.dispose()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
         super.onDestroy()
     }
 
-    // ---- bubble ----
+    private inline fun safeBubble(label: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            try {
+                Toast.makeText(this, "EX bubble hit a problem ($label). Details in Settings > Crash Log.", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // ---- bubble window ----
 
     private fun showBubble() {
         if (bubbleView != null) return
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Overlay permission is off — EX bubble hidden.", Toast.LENGTH_SHORT).show()
+            safeToast("Overlay permission is off — EX bubble hidden. Turn it on in EX Settings.")
             return
         }
-        val view = LayoutInflater.from(this).inflate(R.layout.view_bubble, null) as TextView
+        val view = try {
+            LayoutInflater.from(this).inflate(R.layout.view_bubble, null) as TextView
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            return
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -96,7 +135,9 @@ class BubbleService : Service() {
             windowManager.addView(view, params)
             bubbleView = view
         } catch (e: Exception) {
+            CrashLog.log(e)
             bubbleView = null
+            safeToast("EX bubble couldn't be shown. Details in Settings > Crash Log.")
         }
     }
 
@@ -104,6 +145,7 @@ class BubbleService : Service() {
         try {
             bubbleView?.let { windowManager.removeView(it) }
         } catch (e: Exception) {
+            CrashLog.log(e)
         }
         bubbleView = null
     }
@@ -119,43 +161,53 @@ class BubbleService : Service() {
 
         val longPressRunnable = Runnable {
             longPressed = true
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            togglePause()
+            safeBubble("longPress") {
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                togglePause()
+            }
         }
 
         view.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    startX = params.x
-                    startY = params.y
-                    moved = false
-                    longPressed = false
-                    v.postDelayed(longPressRunnable, 550)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (Math.abs(dx) > slop || Math.abs(dy) > slop) {
-                        moved = true
-                        v.removeCallbacks(longPressRunnable)
-                        params.x = startX + dx.toInt()
-                        params.y = startY + dy.toInt()
-                        try {
-                            windowManager.updateViewLayout(v, params)
-                        } catch (e: Exception) {
-                        }
+            try {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        startX = params.x
+                        startY = params.y
+                        moved = false
+                        longPressed = false
+                        v.postDelayed(longPressRunnable, 550)
+                        true
                     }
-                    true
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (Math.abs(dx) > slop || Math.abs(dy) > slop) {
+                            moved = true
+                            v.removeCallbacks(longPressRunnable)
+                            params.x = startX + dx.toInt()
+                            params.y = startY + dy.toInt()
+                            try {
+                                windowManager.updateViewLayout(v, params)
+                            } catch (e: Exception) {
+                                CrashLog.log(e)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.removeCallbacks(longPressRunnable)
+                        // A tap only expands/closes the small panel. It never
+                        // captures the screen and never opens an activity.
+                        if (!moved && !longPressed) togglePanel()
+                        true
+                    }
+                    else -> false
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.removeCallbacks(longPressRunnable)
-                    if (!moved && !longPressed) openCard()
-                    true
-                }
-                else -> false
+            } catch (e: Exception) {
+                CrashLog.log(e)
+                false
             }
         }
     }
@@ -163,56 +215,68 @@ class BubbleService : Service() {
     private fun togglePause() {
         settings.paused = !settings.paused
         stopPulse()
-        Toast.makeText(
-            this,
-            if (settings.paused) "EX paused watching." else "EX resumed watching.",
-            Toast.LENGTH_SHORT
-        ).show()
+        safeToast(if (settings.paused) "EX paused watching." else "EX resumed watching.")
         updateNotification()
     }
 
-    // ---- cards ----
+    // ---- panel (same service, replaces the old crashing card) ----
 
-    private fun openCard() = showCard(null)
+    private fun togglePanel() {
+        val existing = panelController
+        if (existing != null && existing.isShowing()) {
+            closePanel()
+        } else {
+            showPanel(null)
+        }
+    }
 
-    private fun showCard(prefill: String?) {
+    private fun showPanel(prefill: String?) {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Grant overlay permission first.", Toast.LENGTH_SHORT).show()
+            safeToast("Grant overlay permission first (EX Settings > Permissions).")
             return
         }
         stopPulse()
-        val existing = cardController
-        if (existing != null) {
+        val existing = panelController
+        if (existing != null && existing.isShowing()) {
             existing.updatePrefill(prefill)
             return
         }
-        val controller = ExCardController(this, windowManager, object : ExCardController.Callback {
-            override fun onClose() = closeCard()
+        val controller = BubblePanelController(this, windowManager, object : BubblePanelController.Callback {
+            override fun onClose() = closePanel()
         })
         controller.show(prefill)
-        cardController = controller
+        panelController = controller
     }
 
-    private fun closeCard() {
-        cardController?.dispose()
-        cardController = null
+    private fun closePanel() {
+        try {
+            panelController?.dispose()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+        panelController = null
     }
 
     private fun showWhatsAppCard(intent: Intent) {
-        if (whatsappController != null) whatsappController?.dispose()
-        val action: Notification.Action? =
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_WP_ACTION)
-        val controller = WhatsAppReplyController(
-            this,
-            windowManager,
-            intent.getStringExtra(EXTRA_WP_SENDER) ?: "",
-            intent.getStringExtra(EXTRA_WP_TEXT) ?: "",
-            intent.getStringExtra(EXTRA_WP_DRAFT) ?: "",
-            action
-        )
-        controller.show()
-        whatsappController = controller
+        if (!Settings.canDrawOverlays(this)) return
+        try {
+            whatsappController?.dispose()
+            val action: Notification.Action? =
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_WP_ACTION)
+            val controller = WhatsAppReplyController(
+                this,
+                windowManager,
+                intent.getStringExtra(EXTRA_WP_SENDER) ?: "",
+                intent.getStringExtra(EXTRA_WP_TEXT) ?: "",
+                intent.getStringExtra(EXTRA_WP_DRAFT) ?: "",
+                action
+            )
+            controller.show()
+            whatsappController = controller
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
     }
 
     // ---- pulse ----
@@ -221,30 +285,43 @@ class BubbleService : Service() {
         settings.lastSuggestion = text
         val view = bubbleView ?: return
         if (pulseAnimator != null) return
-        pulseAnimator = ValueAnimator.ofFloat(1f, 1.18f).apply {
-            duration = 850
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener { animator ->
-                val scale = animator.animatedValue as Float
-                view.scaleX = scale
-                view.scaleY = scale
+        try {
+            pulseAnimator = ValueAnimator.ofFloat(1f, 1.18f).apply {
+                duration = 850
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { animator ->
+                    try {
+                        val scale = animator.animatedValue as Float
+                        view.scaleX = scale
+                        view.scaleY = scale
+                    } catch (e: Exception) {
+                        CrashLog.log(e)
+                    }
+                }
+                start()
             }
-            start()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            pulseAnimator = null
         }
     }
 
     private fun stopPulse() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
-        bubbleView?.let {
-            it.scaleX = 1f
-            it.scaleY = 1f
+        try {
+            pulseAnimator?.cancel()
+            pulseAnimator = null
+            bubbleView?.let {
+                it.scaleX = 1f
+                it.scaleY = 1f
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
         }
     }
 
-    // ---- notification ----
+    // ---- notification (kept for the whole foreground service life) ----
 
     private fun buildNotification(): Notification {
         val pi = PendingIntent.getActivity(
@@ -268,10 +345,19 @@ class BubbleService : Service() {
     }
 
     private fun updateNotification() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             nm.notify(NOTIF_ID, buildNotification())
         } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+    }
+
+    private fun safeToast(message: String) {
+        try {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            CrashLog.log(e)
         }
     }
 
@@ -291,53 +377,35 @@ class BubbleService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, BubbleService::class.java)
-            try {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) {
-            }
+            startServiceCompat(context, intent)
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, BubbleService::class.java))
+            try {
+                context.stopService(Intent(context, BubbleService::class.java))
+            } catch (e: Exception) {
+                CrashLog.log(e)
+            }
         }
 
         fun pulse(context: Context, text: String) {
             val intent = Intent(context, BubbleService::class.java)
                 .setAction(ACTION_PULSE)
                 .putExtra(EXTRA_TEXT, text)
-            try {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) {
-                // App is backgrounded; the suggestion is skipped.
-            }
+            startServiceCompat(context, intent)
         }
 
         fun openCard(context: Context, prefill: String? = null) {
             val intent = Intent(context, BubbleService::class.java)
                 .setAction(ACTION_OPEN_CARD)
             if (!prefill.isNullOrEmpty()) intent.putExtra(EXTRA_PREFILL, prefill)
-            try {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) {
-            }
+            startServiceCompat(context, intent)
         }
 
         fun closeCard(context: Context) {
-            context.startService(
-                Intent(context, BubbleService::class.java).setAction(ACTION_CLOSE_CARD)
-            )
+            val intent = Intent(context, BubbleService::class.java)
+                .setAction(ACTION_CLOSE_CARD)
+            startServiceCompat(context, intent)
         }
 
         fun showWhatsApp(
@@ -353,6 +421,10 @@ class BubbleService : Service() {
                 .putExtra(EXTRA_WP_TEXT, text)
                 .putExtra(EXTRA_WP_DRAFT, draft)
             if (action != null) intent.putExtra(EXTRA_WP_ACTION, action)
+            startServiceCompat(context, intent)
+        }
+
+        private fun startServiceCompat(context: Context, intent: Intent) {
             try {
                 if (Build.VERSION.SDK_INT >= 26) {
                     context.startForegroundService(intent)
@@ -360,6 +432,7 @@ class BubbleService : Service() {
                     context.startService(intent)
                 }
             } catch (e: Exception) {
+                CrashLog.log(e)
             }
         }
     }

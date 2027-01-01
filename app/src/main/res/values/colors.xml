@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#3949AB</color>
-    <color name="primary_dark">#283593</color>
-    <color name="accent">#00BFA5</color>
-    <color name="bg">#F5F6FA</color>
-    <color name="card">#FFFFFF</color>
-    <color name="text">#1B1B2F</color>
-    <color name="text_muted">#6B7280</color>
-    <color name="ok">#1E8E3E</color>
-    <color name="warn">#C5221F</color>
-    <color name="bubble">#3949AB</color>
-    <color name="answer_bg">#EEF1FB</color>
+    <!-- Deep navy / black friendly theme, one bright accent. -->
+    <color name="primary">#00C9A7</color>
+    <color name="primary_dark">#060B16</color>
+    <color name="accent">#00E0B8</color>
+    <color name="bg">#0A101F</color>
+    <color name="card">#151F36</color>
+    <color name="stroke">#27365E</color>
+    <color name="text">#F4F7FF</color>
+    <color name="text_muted">#9DA9C9</color>
+    <color name="on_accent">#03251E</color>
+    <color name="ok">#2EE6A8</color>
+    <color name="warn">#FF9E7A</color>
+    <color name="bubble">#00C9A7</color>
+    <color name="answer_bg">#1B2947</color>
+    <color name="nav_bg">#0D1628</color>
 </resources>

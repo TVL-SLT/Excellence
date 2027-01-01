@@ -7,10 +7,15 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.excellence.assistant.util.CrashLog
 
 /**
- * API 28-29 only: asks for MediaProjection consent, then hands the result to
- * CaptureService, which does the VirtualDisplay + ImageReader grab.
+ * Asks for MediaProjection consent, then hands the result to CaptureService,
+ * which does the VirtualDisplay + ImageReader grab.
+ *
+ * Used on API 28-29 always, and on API 30+ only when Accessibility is off
+ * (the optional path). The system consent prompt is shown every time.
  */
 class CaptureConsentActivity : Activity() {
 
@@ -20,11 +25,13 @@ class CaptureConsentActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 30) {
+        try {
+            startActivityForResult(projectionManager.createScreenCaptureIntent(), REQ_CONSENT)
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            ScreenshotController.deliver(null)
             finish()
-            return
         }
-        startActivityForResult(projectionManager.createScreenCaptureIntent(), REQ_CONSENT)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -34,7 +41,16 @@ class CaptureConsentActivity : Activity() {
                 val intent = Intent(this, CaptureService::class.java)
                 intent.putExtra(EXTRA_RESULT_CODE, resultCode)
                 intent.putExtra(EXTRA_DATA, data)
-                startService(intent)
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        ContextCompat.startForegroundService(this, intent)
+                    } else {
+                        startService(intent)
+                    }
+                } catch (e: Exception) {
+                    CrashLog.log(e)
+                    ScreenshotController.deliver(null)
+                }
             } else {
                 Toast.makeText(this, "Screen capture cancelled", Toast.LENGTH_SHORT).show()
                 ScreenshotController.deliver(null)

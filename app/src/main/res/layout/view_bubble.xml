@@ -6,6 +6,6 @@
     android:background="@drawable/bg_bubble"
     android:gravity="center"
     android:text="EX"
-    android:textColor="#FFFFFF"
+    android:textColor="@color/on_accent"
     android:textSize="18sp"
     android:textStyle="bold" />

@@ -4,7 +4,9 @@ import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /**
- * Memories, tasks, notes and chat history.
+ * Memories, tasks, notes, chat history (now per-conversation).
+ * Tasks/notes tables are legacy storage only — the app UI no longer offers
+ * in-app notes/tasks; it opens the user's real Notes/Calendar apps instead.
  */
 class MemoryRepository(private val db: ExDatabase) {
 
@@ -27,6 +29,17 @@ class MemoryRepository(private val db: ExDatabase) {
         if (q.isBlank()) memoryDao.all() else memoryDao.search(q.trim())
 
     suspend fun deleteMemory(id: Long) = memoryDao.delete(id)
+
+    /** Deletes the first memory whose text contains [needle] (case-insensitive). Returns count deleted. */
+    suspend fun clearMemories() = memoryDao.clear()
+
+    suspend fun deleteMemoryContaining(needle: String): Int {
+        val n = needle.trim().lowercase()
+        if (n.isEmpty()) return 0
+        val hit = memoryDao.all().firstOrNull { it.text.lowercase().contains(n) } ?: return 0
+        memoryDao.delete(hit.id)
+        return 1
+    }
 
     suspend fun recentMemories(limit: Int): List<MemoryEntity> = memoryDao.recent(limit)
 
@@ -55,7 +68,7 @@ class MemoryRepository(private val db: ExDatabase) {
         return (matched + rest).take(limit)
     }
 
-    // ---- tasks ----
+    // ---- tasks (legacy storage, no UI) ----
 
     suspend fun tasks(): List<TaskEntity> = taskDao.all()
 
@@ -74,7 +87,7 @@ class MemoryRepository(private val db: ExDatabase) {
 
     suspend fun deleteTask(id: Long) = taskDao.delete(id)
 
-    // ---- notes ----
+    // ---- notes (legacy storage, no UI) ----
 
     suspend fun addNote(title: String, body: String): Long =
         noteDao.insert(
@@ -89,14 +102,63 @@ class MemoryRepository(private val db: ExDatabase) {
 
     suspend fun deleteNote(id: Long) = noteDao.delete(id)
 
-    // ---- chat ----
+    // ---- chat conversations ----
 
-    suspend fun saveChat(role: String, text: String) {
-        chatDao.insert(ChatEntity(role = role, text = text, createdAt = System.currentTimeMillis()))
+    suspend fun saveChat(role: String, text: String, conversationId: String = "default") {
+        if (text.isBlank()) return
+        chatDao.insert(
+            ChatEntity(
+                role = role,
+                text = text,
+                conversationId = conversationId.ifBlank { "default" },
+                createdAt = System.currentTimeMillis()
+            )
+        )
     }
 
-    suspend fun chatHistory(limit: Int = 10): List<ChatEntity> =
-        chatDao.recent(limit).reversed()
+    /** Newest-first history for one conversation (caller reverses if needed). */
+    suspend fun chatHistory(conversationId: String = "default", limit: Int = 10): List<ChatEntity> =
+        chatDao.recentFor(conversationId, limit).reversed()
+
+    suspend fun conversationMessages(conversationId: String): List<ChatEntity> =
+        chatDao.allFor(conversationId)
+
+    suspend fun searchChats(query: String, limit: Int = 60): List<ChatEntity> {
+        val q = query.trim()
+        return if (q.isEmpty()) emptyList() else chatDao.search(q, limit)
+    }
+
+    data class ConversationSummary(
+        val id: String,
+        val title: String,
+        val lastAt: Long,
+        val count: Int
+    )
+
+    suspend fun conversations(): List<ConversationSummary> {
+        val ids = chatDao.conversationIds()
+        if (ids.isEmpty()) return emptyList()
+        val recent = chatDao.latest(600)
+        val byConversation = recent.groupBy { it.conversationId }
+        return ids.mapNotNull { cid ->
+            val msgs = byConversation[cid].orEmpty()
+            if (msgs.isEmpty()) {
+                null
+            } else {
+                val firstUser = msgs.sortedBy { it.createdAt }.firstOrNull { it.role == "user" }
+                    ?: msgs.minByOrNull { it.createdAt }
+                ConversationSummary(
+                    id = cid,
+                    title = firstUser?.text?.take(60) ?: "Chat",
+                    lastAt = msgs.maxOf { it.createdAt },
+                    count = msgs.size
+                )
+            }
+        }.sortedByDescending { it.lastAt }
+    }
+
+    suspend fun clearConversation(conversationId: String) =
+        chatDao.deleteConversation(conversationId)
 
     // ---- wipe ----
 
@@ -116,6 +178,11 @@ class MemoryRepository(private val db: ExDatabase) {
             cal.set(Calendar.MILLISECOND, 0)
             return cal.timeInMillis
         }
+
+        fun endOfToday(): Long = startOfToday() + TimeUnit.DAYS.toMillis(1) - 1
+
+        fun startOfDayPlus(days: Int): Long =
+            startOfToday() + TimeUnit.DAYS.toMillis(days.toLong())
 
         fun daysFromNow(days: Int): Long =
             System.currentTimeMillis() + TimeUnit.DAYS.toMillis(days.toLong())

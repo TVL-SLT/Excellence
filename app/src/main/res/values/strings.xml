@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Excellence</string>
     <string name="a11y_label">Excellence accessibility</string>
-    <string name="a11y_summary">Reads the screen so EX can understand what you are doing.</string>
-    <string name="a11y_desc">Excellence reads the current app name and visible text to explain, summarize and critique your screen. It detects when you seem stuck and can capture screenshots on your request. It never reads password or banking screens.</string>
+    <string name="a11y_summary">Optional: reads screen text only when you ask EX to look or read.</string>
+    <string name="a11y_desc">Excellence can read the current app name and visible text so EX can explain, summarise, rewrite and critique what you are looking at, only when you ask. It can also take screenshots on Android 11+ only when you tap Look at Screen. It never reads password, OTP or banking screens. EX works fully without this — screenshots then use the normal Android screen-record prompt.</string>
     <string name="notif_label">Excellence notifications</string>
 </resources>

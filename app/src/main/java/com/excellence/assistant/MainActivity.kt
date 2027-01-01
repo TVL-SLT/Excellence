@@ -1,80 +1,106 @@
 package com.excellence.assistant
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.widget.Button
-import android.widget.EditText
-import android.widget.RadioGroup
-import android.widget.TextView
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.excellence.assistant.ai.AiController
-import com.excellence.assistant.gallery.GalleryIndexService
-import com.excellence.assistant.memory.ExDatabase
-import com.excellence.assistant.memory.MemoryRepository
-import com.excellence.assistant.overlay.BubbleService
-import com.excellence.assistant.settings.SettingsStore
-import com.excellence.assistant.ui.GalleryActivity
+import com.excellence.assistant.memory.SkillEntity
+import com.excellence.assistant.ui.ChatTab
+import com.excellence.assistant.ui.HomeTab
+import com.excellence.assistant.ui.SettingsTab
+import com.excellence.assistant.ui.SkillsTab
+import com.excellence.assistant.ui.TabHost
+import com.excellence.assistant.ui.ToolsTab
 import com.excellence.assistant.ui.MemoriesActivity
-import com.excellence.assistant.ui.TasksActivity
 import com.excellence.assistant.util.CrashLog
-import com.excellence.assistant.util.Util
-import com.google.android.material.switchmaterial.SwitchMaterial
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+/**
+ * EX home: bottom navigation (Home · Chat · Skills · Tools · Settings).
+ * Also the entry point for shares from other apps (text/photo into EX)
+ * and for "Open Chat" from the floating bubble panel.
+ */
+class MainActivity : AppCompatActivity(), TabHost {
 
-    private val settings by lazy { SettingsStore(this) }
-    private val scope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
+    private lateinit var tabContainer: FrameLayout
+    private lateinit var homeTab: HomeTab
+    private lateinit var chatTab: ChatTab
+    private lateinit var skillsTab: SkillsTab
+    private lateinit var toolsTab: ToolsTab
+    private lateinit var settingsTab: SettingsTab
 
-    private lateinit var tvOverlayStatus: TextView
-    private lateinit var tvA11yStatus: TextView
-    private lateinit var tvNotifStatus: TextView
-    private lateinit var tvPhotosStatus: TextView
-    private lateinit var tvContactsStatus: TextView
-    private lateinit var tvMicStatus: TextView
-    private lateinit var tvKeyStatus: TextView
-    private lateinit var etModel: EditText
-    private lateinit var tvStatus: TextView
-    private lateinit var rgMode: RadioGroup
-    private lateinit var swPause: SwitchMaterial
-    private lateinit var swGroups: SwitchMaterial
+    private var currentTab: String = TAB_HOME
+
+    private val navButtons: Map<String, Button> by lazy {
+        mapOf(
+            TAB_HOME to findViewById(R.id.btnNavHome),
+            TAB_CHAT to findViewById(R.id.btnNavChat),
+            TAB_SKILLS to findViewById(R.id.btnNavSkills),
+            TAB_TOOLS to findViewById(R.id.btnNavTools),
+            TAB_SETTINGS to findViewById(R.id.btnNavSettings)
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        bindViews()
-        wire()
+        tabContainer = findViewById(R.id.tabContainer)
+
+        homeTab = HomeTab(this, this)
+        chatTab = ChatTab(this, this)
+        skillsTab = SkillsTab(this, this)
+        toolsTab = ToolsTab(this, this)
+        settingsTab = SettingsTab(this, this)
+
+        navButtons[TAB_HOME]?.setOnClickListener { switchTo(TAB_HOME) }
+        navButtons[TAB_CHAT]?.setOnClickListener { switchTo(TAB_CHAT) }
+        navButtons[TAB_SKILLS]?.setOnClickListener { switchTo(TAB_SKILLS) }
+        navButtons[TAB_TOOLS]?.setOnClickListener { switchTo(TAB_TOOLS) }
+        navButtons[TAB_SETTINGS]?.setOnClickListener { switchTo(TAB_SETTINGS) }
+
         maybeRequestNotificationPermission()
+
+        val initial = intent?.getStringExtra(EXTRA_TAB)?.takeIf { isValidTab(it) } ?: TAB_HOME
+        switchTo(initial)
         handleIntent(intent)
-        refresh()
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
+        try {
+            when (currentTab) {
+                TAB_HOME -> homeTab.onShown()
+                TAB_CHAT -> chatTab.onShown()
+                TAB_SKILLS -> skillsTab.onShown()
+                TAB_TOOLS -> toolsTab.onShown()
+                TAB_SETTINGS -> settingsTab.onShown()
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            chatTab.shutdown()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(
@@ -83,127 +109,184 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refresh()
+        try {
+            settingsTab.refreshStatuses()
+            homeTab.refresh()
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
     }
 
-    private fun bindViews() {
-        tvOverlayStatus = findViewById(R.id.tvOverlayStatus)
-        tvA11yStatus = findViewById(R.id.tvA11yStatus)
-        tvNotifStatus = findViewById(R.id.tvNotifStatus)
-        tvPhotosStatus = findViewById(R.id.tvPhotosStatus)
-        tvContactsStatus = findViewById(R.id.tvContactsStatus)
-        tvMicStatus = findViewById(R.id.tvMicStatus)
-        tvKeyStatus = findViewById(R.id.tvKeyStatus)
-        etModel = findViewById(R.id.etModel)
-        tvStatus = findViewById(R.id.tvStatus)
-        rgMode = findViewById(R.id.rgMode)
-        swPause = findViewById(R.id.swPause)
-        swGroups = findViewById(R.id.swGroups)
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        try {
+            when (requestCode) {
+                REQ_CHAT_IMAGE -> if (resultCode == RESULT_OK) chatTab.handleImageResult(data)
+                REQ_FLYER_IMAGE -> if (resultCode == RESULT_OK) toolsTab.handleFlyerResult(data)
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
     }
 
-    private fun wire() {
-        findViewById<Button>(R.id.btnGrantOverlay).setOnClickListener {
-            if (Settings.canDrawOverlays(this)) {
-                BubbleService.start(this)
-                Toast.makeText(this, "Overlay on — EX bubble is live.", Toast.LENGTH_SHORT).show()
-                refresh()
-            } else {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                )
+    // ---- TabHost ----
+
+    override fun switchTo(tab: String) {
+        if (!isValidTab(tab)) return
+        try {
+            currentTab = tab
+            tabContainer.removeAllViews()
+            val view: View = when (tab) {
+                TAB_CHAT -> chatTab.view(tabContainer)
+                TAB_SKILLS -> skillsTab.view(tabContainer)
+                TAB_TOOLS -> toolsTab.view(tabContainer)
+                TAB_SETTINGS -> settingsTab.view(tabContainer)
+                else -> homeTab.view(tabContainer)
+            }
+            if (view.parent == null) {
+                tabContainer.addView(view)
+            }
+            updateNavStyle()
+            when (tab) {
+                TAB_HOME -> homeTab.onShown()
+                TAB_CHAT -> chatTab.onShown()
+                TAB_SKILLS -> skillsTab.onShown()
+                TAB_TOOLS -> toolsTab.onShown()
+                TAB_SETTINGS -> settingsTab.onShown()
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
+            toast("That screen hit a problem — saved in Settings > Crash Log.")
+            try {
+                currentTab = TAB_HOME
+                tabContainer.removeAllViews()
+                val fallback = homeTab.view(tabContainer)
+                if (fallback.parent == null) tabContainer.addView(fallback)
+                updateNavStyle()
+            } catch (_: Exception) {
             }
         }
-        findViewById<Button>(R.id.btnGrantA11y).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        findViewById<Button>(R.id.btnGrantNotif).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-        findViewById<Button>(R.id.btnGrantPhotos).setOnClickListener {
-            requestPermission(photosPermission(), REQ_PHOTOS)
-        }
-        findViewById<Button>(R.id.btnGrantContacts).setOnClickListener {
-            requestPermission(Manifest.permission.READ_CONTACTS, REQ_CONTACTS)
-        }
-        findViewById<Button>(R.id.btnGrantMic).setOnClickListener {
-            requestPermission(Manifest.permission.RECORD_AUDIO, REQ_MIC)
-        }
-
-        findViewById<Button>(R.id.btnKey).setOnClickListener { showKeyDialog() }
-        findViewById<Button>(R.id.btnSaveModel).setOnClickListener {
-            settings.model = etModel.text.toString()
-            Toast.makeText(this, "Model saved: ${settings.model}", Toast.LENGTH_SHORT).show()
-        }
-
-        rgMode.setOnCheckedChangeListener { _, checkedId ->
-            settings.mode = when (checkedId) {
-                R.id.rbSilent -> SettingsStore.MODE_SILENT
-                R.id.rbDoer -> SettingsStore.MODE_DOER
-                else -> SettingsStore.MODE_COACH
-            }
-        }
-        swPause.setOnCheckedChangeListener { _, checked ->
-            settings.paused = checked
-            Toast.makeText(
-                this,
-                if (checked) "EX paused watching." else "EX resumed watching.",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-        swGroups.setOnCheckedChangeListener { _, checked -> settings.replyToGroups = checked }
-
-        findViewById<Button>(R.id.btnMemories).setOnClickListener {
-            startActivity(Intent(this, MemoriesActivity::class.java))
-        }
-        findViewById<Button>(R.id.btnTasks).setOnClickListener {
-            startActivity(Intent(this, TasksActivity::class.java))
-        }
-        findViewById<Button>(R.id.btnGallery).setOnClickListener {
-            startActivity(Intent(this, GalleryActivity::class.java))
-        }
-        findViewById<Button>(R.id.btnDailyBrief).setOnClickListener { showDailyBrief() }
-        findViewById<Button>(R.id.btnTest).setOnClickListener {
-            tvStatus.text = "Testing…"
-            AiController(this).testConnection { message -> tvStatus.text = message }
-        }
-        findViewById<Button>(R.id.btnStartWatching).setOnClickListener {
-            settings.watching = true
-            BubbleService.start(this)
-            Toast.makeText(this, "EX is watching.", Toast.LENGTH_SHORT).show()
-            refresh()
-        }
-        findViewById<Button>(R.id.btnStopWatching).setOnClickListener {
-            settings.watching = false
-            BubbleService.stop(this)
-            stopService(Intent(this, GalleryIndexService::class.java))
-            Toast.makeText(this, "EX stopped watching.", Toast.LENGTH_SHORT).show()
-            refresh()
-        }
-        findViewById<Button>(R.id.btnClearMemory).setOnClickListener { confirmClearMemory() }
-        findViewById<Button>(R.id.btnCrashLog).setOnClickListener { showCrashLog() }
     }
 
-    // ---- permissions ----
-
-    private fun photosPermission(): String =
-        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
-        else Manifest.permission.READ_EXTERNAL_STORAGE
-
-    private fun requestPermission(permission: String, code: Int) {
+    override fun requestAppPermission(permission: String, requestCode: Int) {
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Already granted.", Toast.LENGTH_SHORT).show()
+            toast("Already granted.")
             return
         }
-        ActivityCompat.requestPermissions(this, arrayOf(permission), code)
+        ActivityCompat.requestPermissions(this, arrayOf(permission), requestCode)
+    }
+
+    override fun requestAppPermissions(permissions: Array<String>, requestCode: Int) {
+        val missing = permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            toast("Already granted.")
+            return
+        }
+        ActivityCompat.requestPermissions(this, missing.toTypedArray(), requestCode)
+    }
+
+    override fun openChatLook() {
+        switchTo(TAB_CHAT)
+        chatTab.lookAtScreenExternal()
+    }
+
+    override fun openChatSend(text: String) {
+        switchTo(TAB_CHAT)
+        chatTab.sendExternal(text)
+    }
+
+    override fun openToolsClipboard() {
+        switchTo(TAB_TOOLS)
+    }
+
+    override fun useSkill(skill: SkillEntity) {
+        switchTo(TAB_CHAT)
+        chatTab.activateSkill(skill)
+    }
+
+    override fun openMemories() {
+        startActivity(Intent(this, MemoriesActivity::class.java))
+    }
+
+    // ---- intent handling: Open Chat from bubble, shares into EX ----
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> {
+                    if (intent.type?.startsWith("image/") == true) {
+                        val uri: Uri? = @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                        if (uri != null) {
+                            switchTo(TAB_CHAT)
+                            chatTab.handleImageUri(uri)
+                            val caption = intent.getStringExtra(Intent.EXTRA_TEXT)
+                            if (!caption.isNullOrBlank()) chatTab.prefill(caption)
+                        }
+                    } else {
+                        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                        if (!sharedText.isNullOrBlank()) {
+                            switchTo(TAB_CHAT)
+                            chatTab.prefill(sharedText)
+                            toast("Shared text ready — tap Send in Chat.")
+                        }
+                    }
+                }
+                Intent.ACTION_SEND_MULTIPLE -> {
+                    val uris: ArrayList<Uri>? = @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                    val first = uris?.firstOrNull()
+                    if (first != null) {
+                        switchTo(TAB_CHAT)
+                        chatTab.handleImageUri(first)
+                        val caption = intent.getStringExtra(Intent.EXTRA_TEXT)
+                        if (!caption.isNullOrBlank()) chatTab.prefill(caption)
+                    }
+                }
+            }
+
+            // From bubble panel "Open Chat" or WhatsApp card "Edit in EX".
+            val tabExtra = intent.getStringExtra(EXTRA_TAB)
+            if (isValidTab(tabExtra)) {
+                switchTo(tabExtra!!)
+            }
+            val draft = intent.getStringExtra(EXTRA_OPEN_DRAFT)
+            if (!draft.isNullOrEmpty()) {
+                switchTo(TAB_CHAT)
+                chatTab.prefill(draft)
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
+    }
+
+    private fun isValidTab(tab: String?): Boolean =
+        tab != null && tab in setOf(TAB_HOME, TAB_CHAT, TAB_SKILLS, TAB_TOOLS, TAB_SETTINGS)
+
+    private fun updateNavStyle() {
+        try {
+            navButtons.forEach { (tab, button) ->
+                if (tab == currentTab) {
+                    button.setBackgroundResource(R.drawable.bg_nav_selected)
+                    button.setTextColor(ContextCompat.getColor(this, R.color.on_accent))
+                } else {
+                    button.setBackgroundResource(android.R.color.transparent)
+                    button.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
+                }
+            }
+        } catch (e: Exception) {
+            CrashLog.log(e)
+        }
     }
 
     private fun maybeRequestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
             ActivityCompat.requestPermissions(
                 this,
@@ -213,162 +296,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isGranted(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-    // ---- status ----
-
-    private fun refresh() {
-        setStatus(tvOverlayStatus, if (Settings.canDrawOverlays(this)) "Overlay: on" else "Overlay: off — tap Grant")
-        setStatus(tvA11yStatus, if (Util.isAccessibilityEnabled(this)) "Accessibility: on" else "Accessibility: off — tap Grant")
-        setStatus(tvNotifStatus, if (Util.isNotificationListenerEnabled(this)) "Notification access: on" else "Notification access: off — tap Grant")
-        setStatus(tvPhotosStatus, if (isGranted(photosPermission())) "Photos: on" else "Photos: off — tap Grant")
-        setStatus(tvContactsStatus, if (isGranted(Manifest.permission.READ_CONTACTS)) "Contacts: on" else "Contacts: off — tap Grant")
-        setStatus(tvMicStatus, if (isGranted(Manifest.permission.RECORD_AUDIO)) "Microphone: on" else "Microphone: off — tap Grant")
-
-        tvKeyStatus.text = if (settings.hasApiKey) "Gemini API key: ${settings.maskedKey()}"
-        else "Gemini API key: not set"
-
-        val currentModel = settings.model
-        if (etModel.text.toString() != currentModel) etModel.setText(currentModel)
-
-        rgMode.check(
-            when (settings.mode) {
-                SettingsStore.MODE_SILENT -> R.id.rbSilent
-                SettingsStore.MODE_DOER -> R.id.rbDoer
-                else -> R.id.rbCoach
-            }
-        )
-        swPause.isChecked = settings.paused
-        swGroups.isChecked = settings.replyToGroups
-
-        tvStatus.text = if (!settings.hasApiKey) {
-            "Add your Gemini API key, then Test AI."
-        } else {
-            "Mode: ${settings.mode} · model: ${settings.model} · " +
-                if (settings.watching) "watching" else "stopped"
-        }
-    }
-
-    private fun setStatus(view: TextView, text: String) {
-        view.text = text
-        val on = text.endsWith(": on")
-        view.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (on) R.color.ok else R.color.warn
-            )
-        )
-    }
-
-    // ---- dialogs ----
-
-    private fun showKeyDialog() {
-        val input = EditText(this).apply {
-            hint = "Gemini API key"
-            setText(if (settings.hasApiKey) "" else "")
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Gemini API key")
-            .setMessage("Stored encrypted on this device only. Never uploaded anywhere else.")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                settings.apiKey = input.text.toString().trim()
-                refresh()
-                Toast.makeText(this, "Key saved.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showCrashLog() {
-        val text = CrashLog.read(this)
-        val message = if (text.isBlank()) "No crashes recorded yet." else text
-        AlertDialog.Builder(this)
-            .setTitle("Crash log")
-            .setMessage(message)
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Share") { _, _ ->
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, message)
-                }
-                startActivity(
-                    Intent.createChooser(intent, "Crash log")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-            .setNegativeButton("Clear") { _, _ ->
-                CrashLog.clear(this)
-                Toast.makeText(this, "Crash log cleared.", Toast.LENGTH_SHORT).show()
-            }
-            .show()
-    }
-
-    private fun confirmClearMemory() {
-        AlertDialog.Builder(this)
-            .setTitle("Clear memory?")
-            .setMessage("This deletes memories, tasks, notes and chat history on this device. Photos index is kept.")
-            .setPositiveButton("Clear") { _, _ ->
-                scope.launch {
-                    MemoryRepository(ExDatabase.get(this@MainActivity)).clearAll()
-                    Toast.makeText(this@MainActivity, "Memory cleared.", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showDailyBrief() {
-        scope.launch {
-            val repo = MemoryRepository(ExDatabase.get(this@MainActivity))
-            val tasks = repo.pendingTasks()
-            val memories = repo.todayMemories()
-            val fmt = SimpleDateFormat("EEE, d MMM · HH:mm", Locale.getDefault())
-            val sb = StringBuilder()
-            sb.append("Pending tasks (").append(tasks.size).append(")\n")
-            if (tasks.isEmpty()) sb.append("— none\n")
-            else tasks.take(8).forEach {
-                sb.append("• ").append(it.title)
-                if (it.dueAt != null) sb.append("  (due ").append(fmt.format(Date(it.dueAt!!))).append(")")
-                sb.append('\n')
-            }
-            sb.append("\nToday's memories\n")
-            if (memories.isEmpty()) sb.append("— none\n")
-            else memories.take(6).forEach { sb.append("• ").append(it.text).append('\n') }
-            sb.append("\nOne priority\n")
-            sb.append(
-                when {
-                    tasks.isNotEmpty() -> "Finish: " + tasks.first().title
-                    memories.isNotEmpty() -> "Review: " + memories.first().text
-                    else -> "Nothing pending. Plan one good thing for today."
-                }
-            )
-            withContext(Dispatchers.Main) {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Daily brief")
-                    .setMessage(sb.toString())
-                    .setPositiveButton("OK", null)
-                    .show()
-            }
-        }
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        val draft = intent?.getStringExtra(EXTRA_OPEN_DRAFT)
-        if (!draft.isNullOrEmpty()) {
-            BubbleService.start(this)
-            BubbleService.openCard(this, draft)
+    private fun toast(message: String) {
+        try {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            CrashLog.log(e)
         }
     }
 
     companion object {
         const val EXTRA_OPEN_DRAFT = "open_draft"
-        private const val REQ_NOTIFICATIONS = 100
-        private const val REQ_PHOTOS = 101
-        private const val REQ_CONTACTS = 102
-        private const val REQ_MIC = 103
+        const val EXTRA_TAB = "tab"
+
+        const val TAB_HOME = "home"
+        const val TAB_CHAT = "chat"
+        const val TAB_SKILLS = "skills"
+        const val TAB_TOOLS = "tools"
+        const val TAB_SETTINGS = "settings"
+
+        const val REQ_NOTIFICATIONS = 100
+        const val REQ_PHOTOS = 101
+        const val REQ_CONTACTS = 102
+        const val REQ_MIC = 103
+        const val REQ_CALENDAR = 104
+        const val REQ_CALENDAR_WRITE = 105
+        const val REQ_CHAT_IMAGE = 201
+        const val REQ_FLYER_IMAGE = 202
     }
 }

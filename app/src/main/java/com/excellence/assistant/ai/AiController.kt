@@ -20,14 +20,28 @@ data class ScreenContext(
     val screenshotBase64: String?
 )
 
+data class AiResult(
+    val text: String? = null,
+    val error: String? = null,
+    val modelUsed: String? = null
+)
+
 interface AiUi {
     fun onAnswer(text: String)
+
+    /** [modelUsed] tells the user which model answered (after a 429 fallback). */
+    fun onAnswer(text: String, modelUsed: String?) {
+        onAnswer(text)
+    }
+
     fun onToolCall(call: FunctionCall)
     fun onError(message: String)
 }
 
 /**
- * Orchestrates Gemini: persona + memories + screen context + tools.
+ * Orchestrates Gemini: persona + profile + memories + screen context + tools.
+ * Text uses the Settings model; anything with a screenshot/image uses
+ * gemini-3.8-flash. The key is only ever read from the encrypted store.
  */
 class AiController(private val appContext: Context) {
 
@@ -36,65 +50,130 @@ class AiController(private val appContext: Context) {
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + CrashLog.coroutineHandler())
 
-    fun ask(userText: String, screen: ScreenContext?, ui: AiUi) {
+    fun ask(
+        userText: String,
+        screen: ScreenContext?,
+        ui: AiUi,
+        conversationId: String = "default",
+        systemExtra: String? = null,
+        saveHistory: Boolean = true
+    ) {
         if (!settings.hasApiKey) {
-            ui.onError("Add your Gemini API key in Settings first.")
+            ui.onError("Add your Gemini API key in Settings first (it stays on this phone).")
             return
         }
         scope.launch {
-            val repo = MemoryRepository(ExDatabase.get(appContext))
-            val memories = repo.relevantMemories(userText)
-            val history = repo.chatHistory(10)
-            val system = ExSystem.systemPrompt(settings.mode, memories)
-
-            val contents = mutableListOf<GeminiContent>()
-            history.forEach {
-                contents.add(GeminiContent(it.role, listOf(GeminiPart(text = it.text))))
-            }
-
-            val parts = mutableListOf<GeminiPart>()
-            val message = buildString {
-                if (screen != null) {
-                    append("Current app: ").append(screen.appLabel ?: screen.appPackage ?: "unknown")
-                    append('\n')
-                    if (!screen.screenText.isNullOrBlank()) {
-                        append("Visible screen text:\n").append(screen.screenText.take(4000)).append('\n')
-                    }
-                    if (!screen.editableText.isNullOrBlank()) {
-                        append("Text in the focused input: ").append(screen.editableText).append('\n')
+            try {
+                val repo = MemoryRepository(ExDatabase.get(appContext))
+                val memories = repo.relevantMemories(userText)
+                val history = if (saveHistory) repo.chatHistory(conversationId, 10) else emptyList()
+                val system = buildString {
+                    append(ExSystem.systemPrompt(settings.mode, memories, settings.profileSummary()))
+                    if (!systemExtra.isNullOrBlank()) {
+                        append("\n\nExtra instructions for this request:\n").append(systemExtra)
                     }
                 }
-                append(userText)
-            }
-            parts.add(GeminiPart(text = message))
-            if (screen?.screenshotBase64 != null) {
-                parts.add(GeminiPart(inlineData = InlineData("image/jpeg", screen.screenshotBase64)))
-            }
-            contents.add(GeminiContent("user", parts))
 
-            val response = withContext(Dispatchers.IO) {
-                gemini.generate(system, contents, ToolRouter.declarations())
+                val contents = mutableListOf<GeminiContent>()
+                history.forEach {
+                    contents.add(GeminiContent(it.role, listOf(GeminiPart(text = it.text))))
+                }
+
+                val parts = mutableListOf<GeminiPart>()
+                val message = buildString {
+                    if (screen != null) {
+                        append("Current app: ").append(screen.appLabel ?: screen.appPackage ?: "unknown")
+                        append('\n')
+                        if (!screen.screenText.isNullOrBlank()) {
+                            append("Visible screen text:\n").append(screen.screenText.take(4000)).append('\n')
+                        }
+                        if (!screen.editableText.isNullOrBlank()) {
+                            append("Text in the focused input: ").append(screen.editableText).append('\n')
+                        }
+                    }
+                    append(userText)
+                }
+                parts.add(GeminiPart(text = message))
+                if (screen?.screenshotBase64 != null) {
+                    parts.add(GeminiPart(inlineData = InlineData("image/jpeg", screen.screenshotBase64)))
+                }
+                contents.add(GeminiContent("user", parts))
+
+                val isVision = screen?.screenshotBase64 != null
+                val response = withContext(Dispatchers.IO) {
+                    gemini.generate(
+                        system,
+                        contents,
+                        ToolRouter.declarations(),
+                        preferredModel = if (isVision) SettingsStore.VISION_MODEL else null
+                    )
+                }
+                if (response.error != null) {
+                    ui.onError(response.error)
+                    return@launch
+                }
+                val call = response.functionCall
+                if (call != null) {
+                    ui.onToolCall(call)
+                    return@launch
+                }
+                val text = response.text ?: "…"
+                if (saveHistory) {
+                    repo.saveChat("user", userText, conversationId)
+                    repo.saveChat("model", text, conversationId)
+                }
+                ui.onAnswer(text, response.modelUsed)
+            } catch (e: Exception) {
+                CrashLog.log(e)
+                ui.onError(e.message ?: "EX hit an error. See Settings > Crash Log.")
             }
-            if (response.error != null) {
-                ui.onError(response.error)
-                return@launch
-            }
-            val call = response.functionCall
-            if (call != null) {
-                ui.onToolCall(call)
-                return@launch
-            }
-            val text = response.text ?: "…"
-            repo.saveChat("user", userText)
-            repo.saveChat("model", text)
-            ui.onAnswer(text)
         }
+    }
+
+    /**
+     * One-shot text/image ask used by chat attachments, Tools and Skills.
+     * Returns the exact API error on failure so the UI can show it.
+     */
+    suspend fun simpleAsk(
+        systemExtra: String?,
+        userText: String,
+        imageBase64: String? = null,
+        preferredModel: String? = null,
+        includeMemories: Boolean = true
+    ): AiResult = withContext(Dispatchers.IO) {
+        if (!settings.hasApiKey) {
+            return@withContext AiResult(error = "No Gemini API key set. Add it in Settings (it stays on this phone).")
+        }
+        val repo = MemoryRepository(ExDatabase.get(appContext))
+        val memories = if (includeMemories) repo.relevantMemories(userText, 5) else emptyList()
+        val system = buildString {
+            append(ExSystem.systemPrompt(settings.mode, memories, settings.profileSummary()))
+            if (!systemExtra.isNullOrBlank()) {
+                append("\n\nExtra instructions for this request:\n").append(systemExtra)
+            }
+        }
+        val parts = mutableListOf<GeminiPart>(GeminiPart(text = userText))
+        if (imageBase64 != null) {
+            parts.add(GeminiPart(inlineData = InlineData("image/jpeg", imageBase64)))
+        }
+        val response = gemini.generate(
+            system,
+            listOf(GeminiContent("user", parts)),
+            preferredModel = preferredModel
+                ?: if (imageBase64 != null) SettingsStore.VISION_MODEL else null
+        )
+        AiResult(text = response.text, error = response.error, modelUsed = response.modelUsed)
     }
 
     fun executeApproved(call: FunctionCall, ui: AiUi) {
         scope.launch {
-            val result = withContext(Dispatchers.IO) { ToolRouter.execute(appContext, call) }
-            ui.onAnswer(result)
+            try {
+                val result = withContext(Dispatchers.IO) { ToolRouter.execute(appContext, call) }
+                ui.onAnswer(result)
+            } catch (e: Exception) {
+                CrashLog.log(e)
+                ui.onError(e.message ?: "Tool failed.")
+            }
         }
     }
 
@@ -104,16 +183,23 @@ class AiController(private val appContext: Context) {
             return
         }
         scope.launch {
-            val system = ExSystem.systemPrompt(settings.mode, emptyList())
-            val user = "Draft a short WhatsApp reply to $sender. Their message: \"$message\". " +
-                "Reply only with the reply text, in the user's tone, in their language."
-            val response = withContext(Dispatchers.IO) {
-                gemini.generate(
-                    system,
-                    listOf(GeminiContent("user", listOf(GeminiPart(text = user))))
+            try {
+                val system = ExSystem.systemPrompt(
+                    settings.mode, emptyList(), settings.profileSummary()
                 )
+                val user = "Draft a short WhatsApp reply to $sender. Their message: \"$message\". " +
+                    "Reply only with the reply text, in the user's tone, in their language."
+                val response = withContext(Dispatchers.IO) {
+                    gemini.generate(
+                        system,
+                        listOf(GeminiContent("user", listOf(GeminiPart(text = user))))
+                    )
+                }
+                onDone(response.text?.trim()?.trim('"'))
+            } catch (e: Exception) {
+                CrashLog.log(e)
+                onDone(null)
             }
-            onDone(response.text?.trim()?.trim('"'))
         }
     }
 
@@ -139,7 +225,8 @@ class AiController(private val appContext: Context) {
                             GeminiPart(inlineData = InlineData("image/jpeg", base64))
                         )
                     )
-                )
+                ),
+                preferredModel = SettingsStore.VISION_MODEL
             )
             parseCaption(response)
         }
@@ -205,19 +292,30 @@ class AiController(private val appContext: Context) {
         }
     }
 
+    /** Shows the exact success line or the exact API error — nothing hidden. */
     fun testConnection(onDone: (String) -> Unit) {
         if (!settings.hasApiKey) {
-            onDone("No API key set")
+            onDone("No API key set — tap Set Key first.")
             return
         }
         scope.launch {
-            val response = withContext(Dispatchers.IO) {
-                gemini.generate(
-                    "You are EX.",
-                    listOf(GeminiContent("user", listOf(GeminiPart(text = "Reply with exactly: EX online"))))
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    gemini.generate(
+                        "You are EX.",
+                        listOf(GeminiContent("user", listOf(GeminiPart(text = "Reply with exactly: EX online"))))
+                    )
+                }
+                onDone(
+                    if (response.error != null) {
+                        "Failed via ${response.modelUsed ?: settings.model}: ${response.error}"
+                    } else {
+                        "Connected — ${response.modelUsed ?: settings.model} answered: ${response.text ?: "no text"}"
+                    }
                 )
+            } catch (e: Exception) {
+                onDone("Failed: ${e.message ?: e.toString()}")
             }
-            onDone(response.error ?: ("OK: " + (response.text ?: "no text")))
         }
     }
 
