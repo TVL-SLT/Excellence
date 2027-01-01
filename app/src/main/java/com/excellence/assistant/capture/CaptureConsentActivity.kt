@@ -11,11 +11,15 @@ import androidx.core.content.ContextCompat
 import com.excellence.assistant.util.CrashLog
 
 /**
- * Asks for MediaProjection consent, then hands the result to CaptureService,
- * which does the VirtualDisplay + ImageReader grab.
+ * Transparent permission-only activity. Launched from the bubble (or Chat /
+ * Tools buttons) with FLAG_ACTIVITY_NEW_TASK; immediately shows the system
+ * screen-capture prompt via createScreenCaptureIntent().
  *
- * Used on API 28-29 always, and on API 30+ only when Accessibility is off
- * (the optional path). The system consent prompt is shown every time.
+ * The result (resultCode + data) is handed straight to CaptureService, which
+ * does the one-shot grab. Nothing is cached: on Android 14 the consent token
+ * is single-use, so EVERY capture comes back through this activity and asks
+ * the system prompt afresh. That is deliberate — a re-requested prompt always
+ * works, a reused dead token never does.
  */
 class CaptureConsentActivity : Activity() {
 
@@ -26,6 +30,11 @@ class CaptureConsentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
+            Toast.makeText(
+                this,
+                "EX will ask to look at your screen once — tap Start now.",
+                Toast.LENGTH_LONG
+            ).show()
             startActivityForResult(projectionManager.createScreenCaptureIntent(), REQ_CONSENT)
         } catch (e: Exception) {
             CrashLog.log(e)

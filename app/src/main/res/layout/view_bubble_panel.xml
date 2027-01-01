@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Small panel that opens INSIDE BubbleService when the bubble is tapped.
-     Tapping the bubble never starts a screenshot — only the explicit
-     "Look at Screen" button below may capture, and only on that tap. -->
+     Overlay-safe by construction: no theme-attribute refs, no Material
+     widgets, every background/text color is a concrete resource.
+     Inflated with a ContextThemeWrapper (see OverlayViews) as a second
+     layer of protection against the service-context attribute crash. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/panelRoot"
     android:layout_width="match_parent"
@@ -25,13 +27,18 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <ImageButton
+        <Button
             android:id="@+id/btnPanelCloseTop"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Close"
-            android:src="@drawable/ic_close" />
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_btn_secondary"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="Close"
+            android:textAllCaps="false"
+            android:textColor="@color/text"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <EditText
@@ -39,10 +46,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:background="@drawable/bg_input"
         android:hint="Ask EX anything…"
         android:imeOptions="actionSend"
         android:inputType="textCapSentences|textMultiLine"
         android:maxLines="3"
+        android:padding="12dp"
         android:textColor="@color/text"
         android:textColorHint="@color/text_muted"
         android:textSize="15sp" />
@@ -59,9 +68,12 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:text="Send"
+            android:background="@drawable/bg_btn_accent"
+            android:text="Ask EX"
             android:textAllCaps="false"
-            android:textSize="13sp" />
+            android:textColor="@color/on_accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnPanelLook"
@@ -69,20 +81,36 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_weight="1"
+            android:background="@drawable/bg_btn_secondary"
             android:text="Look at Screen"
             android:textAllCaps="false"
+            android:textColor="@color/text"
             android:textSize="13sp" />
 
         <Button
-            android:id="@+id/btnPanelRewrite"
+            android:id="@+id/btnPanelRead"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_weight="1"
-            android:text="Rewrite Clipboard"
+            android:background="@drawable/bg_btn_secondary"
+            android:text="Read Text"
             android:textAllCaps="false"
+            android:textColor="@color/text"
             android:textSize="13sp" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnPanelA11y"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_btn_secondary"
+        android:text="Turn On Accessibility (for Read Text)"
+        android:textAllCaps="false"
+        android:textColor="@color/text"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -96,8 +124,10 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
+            android:background="@drawable/bg_btn_secondary"
             android:text="Open Chat"
             android:textAllCaps="false"
+            android:textColor="@color/text"
             android:textSize="13sp" />
 
         <Button
@@ -106,8 +136,10 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_weight="1"
+            android:background="@drawable/bg_btn_secondary"
             android:text="Close"
             android:textAllCaps="false"
+            android:textColor="@color/text"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -125,7 +157,7 @@
             android:id="@+id/tvPanelAnswer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Hi! Ask me something, tap Look at Screen and I'll explain what's in front of you, or Rewrite Clipboard to polish copied text."
+            android:text="Hi! Ask me something, tap Look at Screen and I'll explain what's in front of you, or Read Text to hear what's written on it."
             android:textColor="@color/text"
             android:textIsSelectable="true"
             android:textSize="14sp" />

@@ -113,12 +113,10 @@ class BubbleService : Service() {
             safeToast("Overlay permission is off — EX bubble hidden. Turn it on in EX Settings.")
             return
         }
-        val view = try {
-            LayoutInflater.from(this).inflate(R.layout.view_bubble, null) as TextView
-        } catch (e: Exception) {
-            CrashLog.log(e)
-            return
-        }
+        // Themed inflation with a code-built fallback (OverlayViews) — a
+        // service context has no app theme, so raw LayoutInflater.from(this)
+        // is exactly what used to crash the bubble. Never returns null.
+        val view = OverlayViews.inflateBubble(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -243,6 +241,15 @@ class BubbleService : Service() {
         }
         val controller = BubblePanelController(this, windowManager, object : BubblePanelController.Callback {
             override fun onClose() = closePanel()
+
+            override fun onHideForCapture() {
+                // Bubble out of the shot; the panel hides itself.
+                removeBubble()
+            }
+
+            override fun onRestoreAfterCapture() {
+                showBubble()
+            }
         })
         controller.show(prefill)
         panelController = controller

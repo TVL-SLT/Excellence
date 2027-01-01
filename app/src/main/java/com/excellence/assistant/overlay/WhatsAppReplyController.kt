@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.excellence.assistant.MainActivity
 import com.excellence.assistant.R
+import com.excellence.assistant.util.CrashLog
 
 /**
  * Draft reply card for WhatsApp. Never sends by itself: only the Send tap
