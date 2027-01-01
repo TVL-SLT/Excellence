@@ -147,16 +147,5 @@ class WhatsAppListenerService : NotificationListenerService() {
         private const val WHATSAPP = "com.whatsapp"
         private const val WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         private const val DEDUPE_MS = 4000L
-
-        fun hasContactsPermission(): Boolean = false // placeholder kept out of runtime paths
     }
-
-    // Contacts permission is checked by callers (chat commands) before dialing.
-    @Suppress("unused")
-    private fun contactsGranted(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) ==
-            PackageManager.PERMISSION_GRANTED
-
-    @Suppress("unused")
-    private fun requiresPostNotifications(): Boolean = Build.VERSION.SDK_INT >= 33
 }

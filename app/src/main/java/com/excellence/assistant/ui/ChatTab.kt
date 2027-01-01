@@ -1044,7 +1044,7 @@ class ChatTab(
             try {
                 val msgs = repo.conversationMessages(conversationId).takeLast(200)
                 withContext(Dispatchers.Main) {
-                    val ui = msgs.map { ChatUi(it.role, it.text) }
+                    val ui = msgs.map { ChatUi(it.role, it.text) }.toMutableList()
                     if (ui.isEmpty()) {
                         ui.add(
                             ChatUi(
