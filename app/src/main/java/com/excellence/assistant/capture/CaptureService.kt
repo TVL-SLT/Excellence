@@ -240,8 +240,8 @@ class CaptureService : Service() {
             this, 0, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, ExApp.CHANNEL_SERVICE)
-            .setSmallIcon(R.drawable.ic_stat_ex)
+        return NotificationCompat.Builder(this, ExApp.CHANNEL_SERVICES)
+            .setSmallIcon(R.drawable.ic_camera)
             .setContentTitle("EX is looking at your screen")
             .setContentText("One screenshot, just for this capture. Tap to open EX.")
             .setContentIntent(pi)
